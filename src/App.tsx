@@ -19,6 +19,13 @@ interface Toast {
   tone: "info" | "error";
 }
 
+/** Short toasts after sign-in; the banner carries the full explanation. */
+const GMAIL_ERRORS: Record<string, string> = {
+  not_granted: "You're signed in, but Gmail wasn't connected: Google's Gmail box wasn't ticked.",
+  no_refresh_token: "You're signed in, but Google didn't give Giftlist lasting Gmail access.",
+  server_setup: "You're signed in, but Gmail couldn't be connected because of a server setup problem.",
+};
+
 const AUTH_ERRORS: Record<string, string> = {
   access_denied: "Sign-in was cancelled.",
   not_allowed: "That Google account isn't on this Giftlist's allowlist.",
@@ -99,9 +106,11 @@ export function App() {
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const authError = params.get("auth_error");
+    const gmailError = params.get("gmail_error");
     const shouldScan = params.get("scan") === "1";
-    if (authError || shouldScan) history.replaceState(null, "", "/");
+    if (authError || gmailError || shouldScan) history.replaceState(null, "", "/");
     if (authError) toast(AUTH_ERRORS[authError] ?? "Sign-in didn't work. Please try again.", "error");
+    if (gmailError) toast(GMAIL_ERRORS[gmailError] ?? "Gmail wasn't connected.", "error");
     void refresh().then(() => {
       if (shouldScan) void runScan();
     });
@@ -191,10 +200,19 @@ export function App() {
           <div className="banner">
             <Icon name="mail" />
             <div>
-              <strong>Connect Gmail to track orders automatically.</strong>
+              <strong>{me.lastScanError ? "Gmail isn't connected." : "Connect Gmail to track orders automatically."}</strong>
               <span> {me.lastScanError ?? "Giftlist reads order and shipping emails (read-only) and fills in prices, tracking and delivery dates."}</span>
             </div>
             <a className="btn btn-primary" href={`/auth/login?consent=1&login_hint=${encodeURIComponent(me.email)}`}>Connect Gmail</a>
+          </div>
+        )}
+        {me.gmailConnected && me.lastScanError && !scan.running && (
+          <div className="banner banner-warn">
+            <Icon name="alert" />
+            <div>
+              <strong>Email tracking hit a problem.</strong> <span>{me.lastScanError}</span>
+            </div>
+            <button className="btn" onClick={() => setTab("settings")}>Check connection</button>
           </div>
         )}
         {me.devMode && (

@@ -62,6 +62,19 @@ export class GmailApiError extends Error {
   }
 }
 
+/** Turns a Gmail API error response into something a person can act on. */
+export function explainGmailError(status: number, body: string): string {
+  if (status === 403 && /SERVICE_DISABLED|has not been used|is disabled|accessNotConfigured/i.test(body)) {
+    return "The Gmail API isn't turned on in your Google Cloud project. Turn it on under APIs & Services > Library > Gmail API, wait a few minutes, then scan again.";
+  }
+  if (status === 403 && /insufficient|scope/i.test(body)) {
+    return "Giftlist doesn't have permission to read Gmail. Reconnect Gmail and tick the box that lets it view your email.";
+  }
+  if (status === 401) return "Google no longer accepts Giftlist's Gmail access. Reconnect Gmail.";
+  if (status === 429) return "Gmail is rate-limiting requests right now. Try again in a few minutes.";
+  return `Gmail API error ${status}: ${body.slice(0, 200)}`;
+}
+
 export class GmailClient implements MailSource {
   constructor(
     private accessToken: string,
@@ -75,8 +88,13 @@ export class GmailClient implements MailSource {
     } catch (err) {
       throw new GmailApiError(`Couldn't reach Gmail: ${err instanceof Error ? err.message : String(err)}`, 0);
     }
-    if (!res.ok) throw new GmailApiError(`Gmail API ${res.status}: ${(await res.text()).slice(0, 200)}`, res.status);
+    if (!res.ok) throw new GmailApiError(explainGmailError(res.status, await res.text()), res.status);
     return (await res.json()) as T;
+  }
+
+  /** A cheap call that proves the token works and the Gmail API is on. */
+  async profile(): Promise<{ emailAddress: string }> {
+    return this.get("/profile");
   }
 
   /** Newest first, as Gmail returns them. */

@@ -17,6 +17,17 @@ export const DEV_USER_SUB = "dev-user";
 export type AppEnv = { Bindings: Env; Variables: { user: UserRow } };
 
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+
+/** Why Gmail didn't get connected during sign-in. Shown in the banner. */
+export const GMAIL_PROBLEMS = {
+  not_granted:
+    "Google didn't give Giftlist permission to read Gmail. Click Connect Gmail, and on Google's screen tick the box that lets Giftlist view your email messages.",
+  no_refresh_token:
+    "Google didn't send the long-lived access Giftlist needs to check Gmail in the background. Remove Giftlist from your Google account's third-party connections (myaccount.google.com/connections), then connect Gmail again.",
+  server_setup:
+    "Gmail couldn't be connected because of a server setup problem: the TOKEN_ENCRYPTION_KEY secret is missing or too short. The Worker logs have details.",
+} as const;
+export type GmailProblem = keyof typeof GMAIL_PROBLEMS;
 const BASE_SCOPES = ["openid", "email", "profile"];
 const SESSION_COOKIE = "gl_session";
 const STATE_COOKIE = "gl_oauth";
@@ -224,24 +235,53 @@ auth.get("/callback", async (c) => {
     picture: claims.picture ?? null,
   });
 
-  const grantedGmail = tokens.scope.split(" ").includes(GMAIL_SCOPE);
+  // Google's consent screen lets people approve sign-in but untick Gmail, so
+  // check what was actually granted instead of assuming.
+  const granted = (tokens.scope ?? "").split(" ").filter(Boolean);
+  const grantedGmail = granted.includes(GMAIL_SCOPE);
+  console.log(
+    "Google sign-in",
+    JSON.stringify({
+      user: user.id,
+      gmailGranted: grantedGmail,
+      refreshToken: !!tokens.refresh_token,
+      consentScreen: consentFlag === "c",
+      alreadyConnected: !!user.gmail_refresh_token,
+      scopes: granted.map((s) => s.replace("https://www.googleapis.com/auth/", "")),
+    }),
+  );
+
+  let problem: GmailProblem | null = null;
   let justConnected = false;
   if (grantedGmail && tokens.refresh_token) {
-    const encrypted = await encryptString(c.env.TOKEN_ENCRYPTION_KEY, tokens.refresh_token);
-    await c.env.DB.prepare(
-      "UPDATE users SET gmail_refresh_token = ?, gmail_connected_at = ?, last_scan_error = NULL WHERE id = ?",
-    )
-      .bind(encrypted, Date.now(), user.id)
-      .run();
-    justConnected = !user.gmail_refresh_token;
-  } else if (grantedGmail && !user.gmail_refresh_token && consentFlag !== "c") {
-    // Google only issues a refresh token on the consent screen. This account
-    // approved us before (e.g. on another deployment), so ask once more.
-    return c.redirect(`/auth/login?consent=1&login_hint=${encodeURIComponent(claims.email)}`);
+    try {
+      const encrypted = await encryptString(c.env.TOKEN_ENCRYPTION_KEY, tokens.refresh_token);
+      await c.env.DB.prepare(
+        "UPDATE users SET gmail_refresh_token = ?, gmail_connected_at = ?, last_scan_error = NULL WHERE id = ?",
+      )
+        .bind(encrypted, Date.now(), user.id)
+        .run();
+      justConnected = true;
+    } catch (err) {
+      console.error("Couldn't save the Gmail token", err);
+      problem = "server_setup";
+    }
+  } else if (grantedGmail && !user.gmail_refresh_token) {
+    if (consentFlag !== "c") {
+      // Google only issues a refresh token on the consent screen. This account
+      // approved us before (e.g. on another deployment), so ask once more.
+      return c.redirect(`/auth/login?consent=1&login_hint=${encodeURIComponent(claims.email)}`);
+    }
+    problem = "no_refresh_token";
+  } else if (!grantedGmail && !user.gmail_refresh_token) {
+    problem = "not_granted";
   }
 
+  if (problem) {
+    await c.env.DB.prepare("UPDATE users SET last_scan_error = ? WHERE id = ?").bind(GMAIL_PROBLEMS[problem], user.id).run();
+  }
   await createSession(c, user.id);
-  return c.redirect(justConnected ? "/?scan=1" : "/");
+  return c.redirect(problem ? `/?gmail_error=${problem}` : justConnected ? "/?scan=1" : "/");
 });
 
 auth.post("/logout", async (c) => {
@@ -293,10 +333,26 @@ export const sameOrigin = createMiddleware<AppEnv>(async (c, next) => {
 
 export class GmailAuthError extends Error {}
 
+async function forgetGmail(env: Env, user: UserRow, reason: string): Promise<void> {
+  // Only clear the token we tried: the user may have just reconnected.
+  await env.DB.prepare(
+    "UPDATE users SET gmail_refresh_token = NULL, last_scan_error = ? WHERE id = ? AND gmail_refresh_token = ?",
+  )
+    .bind(reason, user.id, user.gmail_refresh_token)
+    .run();
+}
+
 /** Exchanges the stored refresh token for a short-lived Gmail access token. */
 export async function getGmailAccessToken(env: Env, user: UserRow): Promise<string> {
-  if (!user.gmail_refresh_token) throw new GmailAuthError("Gmail is not connected");
-  const refreshToken = await decryptString(env.TOKEN_ENCRYPTION_KEY, user.gmail_refresh_token);
+  if (!user.gmail_refresh_token) throw new GmailAuthError("Gmail isn't connected yet.");
+  let refreshToken: string;
+  try {
+    refreshToken = await decryptString(env.TOKEN_ENCRYPTION_KEY, user.gmail_refresh_token);
+  } catch {
+    const reason = "Giftlist can't read its saved Gmail access, probably because the TOKEN_ENCRYPTION_KEY secret changed. Reconnect Gmail.";
+    await forgetGmail(env, user, reason);
+    throw new GmailAuthError(reason);
+  }
   const res = await fetch(GOOGLE_TOKEN_URL, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -307,20 +363,23 @@ export async function getGmailAccessToken(env: Env, user: UserRow): Promise<stri
       grant_type: "refresh_token",
     }),
   });
-  const body = (await res.json()) as GoogleTokenResponse;
+  const body = (await res.json().catch(() => ({}))) as Partial<GoogleTokenResponse>;
   if (res.ok && body.access_token) return body.access_token;
+  console.error("Google token refresh failed", res.status, body.error, body.error_description);
   if (body.error === "invalid_grant") {
-    // Revoked by the user, or expired (Google expires tokens after 7 days for
-    // apps left in "Testing" mode). Forget it so the UI offers to reconnect.
-    // Only clear the token we tried: the user may have just reconnected.
-    await env.DB.prepare(
-      "UPDATE users SET gmail_refresh_token = NULL, last_scan_error = ? WHERE id = ? AND gmail_refresh_token = ?",
-    )
-      .bind("Gmail access expired or was revoked. Reconnect Gmail to keep tracking orders.", user.id, user.gmail_refresh_token)
-      .run();
-    throw new GmailAuthError("Gmail access expired or was revoked");
+    // Revoked, or expired: Google expires access after 7 days while the
+    // OAuth app is in "Testing". Forget it so the UI offers to reconnect.
+    const reason =
+      "Google ended Giftlist's Gmail access. It was revoked, or it expired: apps left in Google's \"Testing\" mode lose access after 7 days. Reconnect Gmail, and set the app to \"In production\" to stop this.";
+    await forgetGmail(env, user, reason);
+    throw new GmailAuthError(reason);
   }
-  throw new Error(`Google token refresh failed: ${body.error ?? res.status}`);
+  if (body.error === "invalid_client" || body.error === "unauthorized_client") {
+    throw new GmailAuthError(
+      "Google rejected Giftlist's app credentials. Check that the GOOGLE_CLIENT_SECRET secret belongs to the client ID in wrangler.jsonc.",
+    );
+  }
+  throw new GmailAuthError(`Google couldn't refresh Gmail access (${body.error ?? res.status}). Try again later.`);
 }
 
 export async function disconnectGmail(env: Env, user: UserRow): Promise<void> {

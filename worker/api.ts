@@ -7,7 +7,7 @@ import type { ItemRow, LineRow, OrderRow, RecipientRow } from "./db";
 import { loadDashboard } from "./dashboard";
 import { resetDemoInbox } from "./dev/seed";
 import { isIsoDate, newId, orderKey, vendorKey } from "./lib/util";
-import { runScan, isDevUser } from "./scan/run";
+import { checkGmail, runScan, isDevUser } from "./scan/run";
 import { detectCarrier, looksLikeTrackingNumber, normalizeTrackingNumber, trackingUrl } from "./scan/tracking";
 
 export const api = new Hono<AppEnv>();
@@ -405,6 +405,19 @@ api.post("/scan", async (c) => c.json(await runScan(c.env, c.get("user"))));
 api.post("/scan/retry-failed", async (c) => {
   await c.env.DB.prepare("DELETE FROM emails WHERE user_id = ? AND kind = 'error'").bind(c.get("user").id).run();
   return ok(c);
+});
+
+api.post("/gmail/check", async (c) => {
+  const user = c.get("user");
+  const result = await checkGmail(c.env, user);
+  // Keep the banner in step with what the check found. (A failed token
+  // refresh may already have cleared the token and saved its own reason.)
+  if (user.gmail_refresh_token) {
+    await c.env.DB.prepare("UPDATE users SET last_scan_error = ? WHERE id = ? AND gmail_refresh_token IS NOT NULL")
+      .bind(result.problem, user.id)
+      .run();
+  }
+  return c.json(result);
 });
 
 api.post("/gmail/disconnect", async (c) => {

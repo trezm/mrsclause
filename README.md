@@ -151,6 +151,25 @@ npm run deploy
 
 Open the URL Wrangler prints and sign in. The first sign-in starts a scan of the last 60 days of email; you can change that start date in Settings.
 
+## Troubleshooting Gmail
+
+**Settings > Check connection** tests each step a scan needs (the saved Google token, Google's token refresh, the Gmail API, the Anthropic key) and names the first one that fails. The most common problems:
+
+| What you see | Cause and fix |
+| --- | --- |
+| "Google didn't give Giftlist permission to read Gmail" | Google's consent screen lets you approve sign-in but leave Gmail unticked. Click **Connect Gmail** and tick the box that lets Giftlist view your email messages. |
+| "Google didn't send the long-lived access" | Remove Giftlist at [myaccount.google.com/connections](https://myaccount.google.com/connections), then connect again. |
+| "The Gmail API isn't turned on" | In Google Cloud, enable it under **APIs & Services > Library > Gmail API**. It can take a few minutes to apply. |
+| "Google rejected Giftlist's app credentials" | The `GOOGLE_CLIENT_SECRET` secret doesn't belong to the client ID in `wrangler.jsonc`. |
+| "Google ended Giftlist's Gmail access" | Access expired (Google does this after 7 days while the app is in **Testing**) or was revoked. Reconnect, and switch the app to **In production**. |
+| `redirect_uri_mismatch` on Google's page | Add `https://<your app>/auth/callback` exactly to the OAuth client's redirect URIs. |
+
+Each sign-in also writes a `Google sign-in` line to the Worker logs saying whether Gmail was granted and whether Google sent a refresh token (no tokens are logged). Watch them live with:
+
+```bash
+npx wrangler tail
+```
+
 ## Privacy
 
 - Gmail access is read-only. Giftlist never sends, deletes or labels email.

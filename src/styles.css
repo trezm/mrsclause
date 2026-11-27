@@ -467,6 +467,28 @@ textarea {
   flex: 1;
 }
 
+.banner-warn {
+  background: var(--berry-soft);
+  border-color: color-mix(in srgb, var(--berry) 30%, transparent);
+}
+
+.banner-warn > svg {
+  color: var(--berry);
+}
+
+.check {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.ok-text {
+  color: var(--pine);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .banner-demo {
   background: var(--sky-soft);
   border-color: color-mix(in srgb, var(--sky) 25%, transparent);

@@ -4,6 +4,43 @@ import { timeAgo } from "../format";
 import { useApp } from "../state";
 import { Field, Icon } from "./ui";
 
+interface GmailCheck {
+  ok: boolean;
+  problem: string | null;
+  email: string | null;
+}
+
+/** Tests each step a scan needs (token, Google, Gmail API, Anthropic key) and shows the first failure. */
+function CheckConnection() {
+  const { refresh } = useApp();
+  const [state, setState] = useState<"idle" | "checking" | GmailCheck>("idle");
+  const run = async () => {
+    setState("checking");
+    try {
+      setState(await api.post<GmailCheck>("/gmail/check"));
+    } catch (err) {
+      setState({ ok: false, problem: err instanceof Error ? err.message : "The check failed.", email: null });
+    }
+    await refresh();
+  };
+  return (
+    <div className="check">
+      <button className="btn" onClick={() => void run()} disabled={state === "checking"}>
+        <Icon name="refresh" size={15} className={state === "checking" ? "spin" : undefined} />
+        {state === "checking" ? "Checking…" : "Check connection"}
+      </button>
+      {typeof state === "object" &&
+        (state.ok ? (
+          <p className="ok-text">
+            <Icon name="check" size={14} /> Everything works. Giftlist can read {state.email}.
+          </p>
+        ) : (
+          <p className="error-text">{state.problem}</p>
+        ))}
+    </div>
+  );
+}
+
 function RetryFailed({ count }: { count: number }) {
   const { act } = useApp();
   return (
@@ -45,6 +82,7 @@ export function SettingsView({ onSignOut }: { onSignOut: () => void }) {
               </p>
               {me.lastScanError && <p className="error-text">{me.lastScanError}</p>}
               {me.failedEmailCount > 0 && <RetryFailed count={me.failedEmailCount} />}
+              <CheckConnection />
               <button
                 className="btn"
                 onClick={() => {
