@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api } from "../api";
 import { centsToInput, formatMoney, friendlyDay, friendlyDayInline, parseMoney, SHIPMENT_STATUS_LABEL } from "../format";
 import { useApp } from "../state";
+import { canSetOrderStatus, OrderStatusMenu, ShipmentStatusMenu } from "./StatusMenu";
 import { Field, Icon, Modal, StatusPill } from "./ui";
 
 export function ItemDialog({ itemId, onClose }: { itemId: string; onClose: () => void }) {
@@ -99,44 +100,55 @@ export function ItemDialog({ itemId, onClose }: { itemId: string; onClose: () =>
         </p>
       ) : (
         <ul className="purchases">
-          {item.purchases.map((p) => (
-            <li key={p.lineId} className="purchase">
-              <div className="purchase-main">
-                <strong>{p.vendor}</strong>
-                <span className="muted small">
-                  {[p.orderNumber && `#${p.orderNumber}`, p.orderDate && friendlyDay(p.orderDate, data.today), p.amountCents !== null && formatMoney(p.amountCents)]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-                <span className="small">{p.description}</span>
-                {p.shipment && (
-                  <span className="small">
-                    {SHIPMENT_STATUS_LABEL[p.shipment.status]}
-                    {p.eta && ` · expected ${friendlyDayInline(p.eta, data.today)}`}
-                    {" · "}
-                    <a href={p.shipment.trackingUrl ?? "#"} target="_blank" rel="noreferrer" className="track-link">
-                      {p.shipment.carrier ?? "Track"} {p.shipment.trackingNumber}
-                      <Icon name="external" size={12} />
-                    </a>
+          {item.purchases.map((p) => {
+            const order = data.orders.find((o) => o.id === p.orderId);
+            return (
+              <li key={p.lineId} className="purchase">
+                <div className="purchase-main">
+                  <strong>{p.vendor}</strong>
+                  <span className="muted small">
+                    {[p.orderNumber && `#${p.orderNumber}`, p.orderDate && friendlyDay(p.orderDate, data.today), p.amountCents !== null && formatMoney(p.amountCents)]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
-                )}
-              </div>
-              <div className="purchase-side">
-                <StatusPill status={p.status} small />
-                {p.shipment && p.shipment.status !== "delivered" && (
-                  <button
-                    className="btn btn-small btn-quiet"
-                    onClick={() => void act(() => api.patch(`/shipments/${p.shipment!.id}`, { status: "delivered" }))}
-                  >
-                    Mark delivered
+                  <span className="small">{p.description}</span>
+                  {p.shipment && (
+                    <span className="small">
+                      {SHIPMENT_STATUS_LABEL[p.shipment.status]}
+                      {p.eta && ` · expected ${friendlyDayInline(p.eta, data.today)}`}
+                      {" · "}
+                      <a href={p.shipment.trackingUrl ?? "#"} target="_blank" rel="noreferrer" className="track-link">
+                        {p.shipment.carrier ?? "Track"} {p.shipment.trackingNumber}
+                        <Icon name="external" size={12} />
+                      </a>
+                    </span>
+                  )}
+                </div>
+                <div className="purchase-side">
+                  {p.status === "cancelled" ? (
+                    <StatusPill status={p.status} small />
+                  ) : p.shipment ? (
+                    <ShipmentStatusMenu shipment={p.shipment} />
+                  ) : order && canSetOrderStatus(order) ? (
+                    <OrderStatusMenu order={order} />
+                  ) : (
+                    <StatusPill status={p.status} small />
+                  )}
+                  {p.shipment && p.shipment.status !== "delivered" && (
+                    <button
+                      className="btn btn-small btn-quiet"
+                      onClick={() => void act(() => api.patch(`/shipments/${p.shipment!.id}`, { status: "delivered" }))}
+                    >
+                      Mark delivered
+                    </button>
+                  )}
+                  <button className="btn btn-small btn-quiet" onClick={() => void act(() => api.post(`/lines/${p.lineId}/unlink`))}>
+                    Unlink
                   </button>
-                )}
-                <button className="btn btn-small btn-quiet" onClick={() => void act(() => api.post(`/lines/${p.lineId}/unlink`))}>
-                  Unlink
-                </button>
-              </div>
-            </li>
-          ))}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
 

@@ -1,6 +1,7 @@
 import type { Dashboard, Order, OrderLine, Shipment } from "../../shared/types";
-import { dayDiff, friendlyDay, SHIPMENT_STATUS_LABEL } from "../format";
+import { dayDiff, friendlyDay } from "../format";
 import { useApp, useLookups } from "../state";
+import { OrderStatusMenu, ShipmentStatusMenu } from "./StatusMenu";
 import { Empty, Icon } from "./ui";
 
 interface Arrival {
@@ -89,17 +90,13 @@ function ArrivalRow({ arrival }: { arrival: Arrival }) {
   const { order, shipment, lines, day, delivered } = arrival;
   const late = !delivered && !!day && day > data.me.deadline;
   const close = !delivered && !late && !!day && dayDiff(day, data.me.deadline) < 3;
-  const statusLabel = shipment ? SHIPMENT_STATUS_LABEL[shipment.status] : "Not shipped yet";
-  const statusClass = shipment ? `ship-${shipment.status}` : "ship-pending";
 
   return (
     <li className={`arrival${delivered ? " arrival-done" : ""}`}>
       <div className="arrival-top">
         <span className="arrival-vendor">{order.vendor}</span>
-        <span className={`ship-status ${statusClass}`}>
-          {delivered ? <Icon name="check" size={13} /> : null}
-          {statusLabel}
-        </span>
+        {/* Orders listed without a package are never cancelled or returned (see `arrivals`). */}
+        {shipment ? <ShipmentStatusMenu shipment={shipment} /> : <OrderStatusMenu order={order} orderedLabel="Not shipped yet" />}
       </div>
       <ul className="arrival-items">
         {lines.length === 0 && <li className="muted">{order.orderNumber ? `Order ${order.orderNumber}` : "Items not listed"}</li>}

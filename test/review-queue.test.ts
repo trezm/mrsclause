@@ -2,42 +2,20 @@
 // every purchase found in email can become a gift without picking an
 // existing one, including orders whose email listed no products.
 import { beforeEach, describe, expect, it } from "vitest";
-import worker from "../worker/index";
-import type { Dashboard } from "../shared/types";
-import { createD1 } from "./d1";
+import { signInDemo, type DemoApi } from "./api";
 
-const ORIGIN = "https://gifts.test";
-const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
-
-let env: Env;
-let cookie: string;
+let db: D1Database;
 let userId: string;
+let call: DemoApi["call"];
+let dashboard: DemoApi["dashboard"];
 
 beforeEach(async () => {
-  env = { DB: createD1(), DEV_LOGIN: "true" } as unknown as Env;
-  const login = await worker.fetch(new Request(`${ORIGIN}/auth/dev-login`), env, ctx);
-  cookie = login.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
-  userId = (await env.DB.prepare("SELECT id FROM users").first<{ id: string }>())!.id;
+  ({ db, userId, call, dashboard } = await signInDemo());
 });
-
-async function call(method: string, path: string, body?: unknown) {
-  const res = await worker.fetch(
-    new Request(`${ORIGIN}/api${path}`, {
-      method,
-      headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    }),
-    env,
-    ctx,
-  );
-  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
-}
-
-const dashboard = async () => (await call("GET", "/dashboard")).json as unknown as Dashboard;
 
 /** An order as a confirmation email with no product list leaves it. */
 async function addOrder(id: string, total: number | null = 4200, orderNumber: string | null = "112-555") {
-  await env.DB.prepare(
+  await db.prepare(
     `INSERT INTO orders (id, user_id, vendor, vendor_key, order_number, order_key, total_cents, created_at, updated_at)
      VALUES (?, ?, 'Corner Books', 'cornerbooks', ?, ?, ?, 1, 1)`,
   )
@@ -81,16 +59,16 @@ describe("new gift from an order with no product details", () => {
 
   it("refuses an order that already lists products, and adds nothing", async () => {
     await addOrder("ord_1");
-    await env.DB.prepare(
+    await db.prepare(
       "INSERT INTO order_lines (id, user_id, order_id, description, created_at) VALUES ('lin_1', ?, 'ord_1', 'Field notebook', 1)",
     )
       .bind(userId)
       .run();
-    const count = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM items").first<{ n: number }>())!.n;
+    const count = async () => (await db.prepare("SELECT COUNT(*) AS n FROM items").first<{ n: number }>())!.n;
     const items = await count();
     expect((await call("POST", "/orders/ord_1/new-item", { name: "Notebook" })).status).toBe(409);
     // Adding a second time must not create a duplicate gift either.
-    await env.DB.prepare("DELETE FROM order_lines WHERE id = 'lin_1'").run();
+    await db.prepare("DELETE FROM order_lines WHERE id = 'lin_1'").run();
     expect((await call("POST", "/orders/ord_1/new-item", { name: "Notebook" })).status).toBe(200);
     expect((await call("POST", "/orders/ord_1/new-item", { name: "Notebook" })).status).toBe(409);
     expect(await count()).toBe(items + 1);
@@ -98,11 +76,11 @@ describe("new gift from an order with no product details", () => {
 
   it("rejects someone else's order or person", async () => {
     await addOrder("ord_1");
-    await env.DB.prepare(
+    await db.prepare(
       "INSERT INTO users (id, google_sub, email, scan_since, deadline, created_at) VALUES ('usr_other', 'other', 'o@example.com', '2026-09-01', '2026-12-25', 1)",
     ).run();
-    await env.DB.prepare("INSERT INTO recipients (id, user_id, name, created_at) VALUES ('rcp_other', 'usr_other', 'Sam', 1)").run();
-    await env.DB.prepare(
+    await db.prepare("INSERT INTO recipients (id, user_id, name, created_at) VALUES ('rcp_other', 'usr_other', 'Sam', 1)").run();
+    await db.prepare(
       `INSERT INTO orders (id, user_id, vendor, vendor_key, created_at, updated_at) VALUES ('ord_other', 'usr_other', 'Shop', 'shop', 1, 1)`,
     ).run();
     expect((await call("POST", "/orders/ord_other/new-item", { name: "X" })).status).toBe(404);
@@ -116,7 +94,7 @@ describe("new gift from a suggested match", () => {
     await addOrder("ord_1");
     const { items } = await dashboard();
     const guess = items[0]!;
-    await env.DB.prepare(
+    await db.prepare(
       `INSERT INTO order_lines (id, user_id, order_id, description, unit_price_cents, item_id, match_state, match_source, created_at)
        VALUES ('lin_1', ?, 'ord_1', 'Pocket bird guide, 2nd edition', 1900, ?, 'suggested', 'ai', 1)`,
     )

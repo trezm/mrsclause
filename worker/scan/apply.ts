@@ -162,6 +162,7 @@ export async function applyExtraction(
       email_subject: email.subject.slice(0, 200),
       note: null,
       last_event_at: email.date,
+      status_set_at: null,
       created_at: now,
       updated_at: now,
     };
@@ -202,7 +203,9 @@ export async function applyExtraction(
     const newer = (o.last_event_at ?? 0) <= email.date;
     if (eta && (newer || !o.estimated_delivery)) o.estimated_delivery = eta;
     const active = o.status !== "cancelled" && o.status !== "returned";
-    if (kindStatus && active && PROGRESS[kindStatus]! > PROGRESS[o.status]!) o.status = kindStatus;
+    // A status the shopper set by hand wins over emails sent before they did.
+    const overruled = (o.status_set_at ?? 0) > email.date;
+    if (kindStatus && active && !overruled && PROGRESS[kindStatus]! > PROGRESS[o.status]!) o.status = kindStatus;
     o.last_event_at = Math.max(o.last_event_at ?? 0, email.date);
     o.updated_at = now;
     statements.push(

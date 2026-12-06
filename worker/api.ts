@@ -3,7 +3,7 @@
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { disconnectGmail, requireUser, sameOrigin, type AppEnv } from "./auth";
-import type { ItemRow, LineRow, OrderRow, RecipientRow } from "./db";
+import type { ItemRow, LineRow, OrderRow, RecipientRow, ShipmentRow } from "./db";
 import { loadDashboard } from "./dashboard";
 import { resetDemoInbox } from "./dev/seed";
 import { isIsoDate, newId, orderKey, vendorKey } from "./lib/util";
@@ -316,6 +316,8 @@ api.patch("/orders/:id", async (c) => {
     vendor_key: input.vendor ? vendorKey(input.vendor) : undefined,
     estimated_delivery: input.estimatedDelivery,
     status: input.status,
+    // A manual change wins over older emails.
+    status_set_at: input.status ? Date.now() : undefined,
     updated_at: Date.now(),
   });
   if (stmt) await stmt.run();
@@ -368,8 +370,16 @@ api.delete("/orders/:id", async (c) => {
   return ok(c);
 });
 
+/** Order statuses that are further along than a package in the given state. */
+const AHEAD_OF: Record<ShipmentRow["status"], OrderRow["status"][]> = {
+  in_transit: ["out_for_delivery", "delivered"],
+  exception: ["out_for_delivery", "delivered"],
+  out_for_delivery: ["delivered"],
+  delivered: [],
+};
+
 api.patch("/shipments/:id", async (c) => {
-  await owned(c, "shipments", c.req.param("id"));
+  const shipment = await owned<ShipmentRow>(c, "shipments", c.req.param("id"));
   const input = await body(
     c,
     z.object({
@@ -385,7 +395,23 @@ api.patch("/shipments/:id", async (c) => {
     last_event_at: input.status ? Date.now() : undefined,
     updated_at: Date.now(),
   });
-  if (stmt) await stmt.run();
+  const statements = stmt ? [stmt] : [];
+  if (input.status && shipment.order_id) {
+    // Moving a package back ("not delivered after all") only shows if the
+    // order itself isn't marked further along, which an email that named no
+    // package may have done. Pull the order back to match, and keep older
+    // emails from pushing it forward again.
+    const ahead = AHEAD_OF[input.status];
+    const now = Date.now();
+    statements.push(
+      c.env.DB.prepare(
+        `UPDATE orders SET status = CASE WHEN status IN (${["''", ...ahead.map(() => "?")].join(", ")}) THEN ? ELSE status END,
+           status_set_at = ?, updated_at = ?
+         WHERE id = ? AND user_id = ?`,
+      ).bind(...ahead, input.status === "out_for_delivery" ? "out_for_delivery" : "shipped", now, now, shipment.order_id, c.get("user").id),
+    );
+  }
+  if (statements.length > 0) await c.env.DB.batch(statements);
   return ok(c);
 });
 
