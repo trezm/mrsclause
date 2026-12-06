@@ -270,10 +270,12 @@ api.post("/lines/:id/link", async (c) => {
   return setLine(c, { item_id: itemId, match_state: "matched", match_source: "user" });
 });
 
+const NewItemInput = z.object({ name: text(200).min(1).optional(), recipientId: z.string().nullable().optional() });
+
 /** Turns a purchase into a new gift on the list. */
 api.post("/lines/:id/new-item", async (c) => {
   const line = await owned<LineRow>(c, "order_lines", c.req.param("id"));
-  const input = await body(c, z.object({ name: text(200).min(1).optional(), recipientId: z.string().nullable().optional() }));
+  const input = await body(c, NewItemInput);
   await ensureRecipient(c, input.recipientId);
   const id = newId("itm");
   const now = Date.now();
@@ -320,22 +322,45 @@ api.patch("/orders/:id", async (c) => {
   return ok(c);
 });
 
-/** Links an order that has no product details (just a total) to a gift. */
+const wholeOrderName = (order: OrderRow) => `${order.vendor} order${order.order_number ? ` ${order.order_number}` : ""}`;
+
+/**
+ * An order with no product details (just a total) has no line to link, so
+ * tying it to a gift adds one line that stands for the whole order.
+ */
+async function wholeOrderLine(c: Context<AppEnv>, order: OrderRow, itemId: string) {
+  const lines = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM order_lines WHERE order_id = ?").bind(order.id).first<{ n: number }>();
+  if (lines && lines.n > 0) throw new HttpError(409, "This order already lists its products; link one of those instead.");
+  return c.env.DB.prepare(
+    `INSERT INTO order_lines (id, user_id, order_id, description, quantity, unit_price_cents, item_id, match_state,
+       match_source, created_at)
+     VALUES (?, ?, ?, ?, 1, ?, ?, 'matched', 'user', ?)`,
+  ).bind(newId("lin"), c.get("user").id, order.id, wholeOrderName(order), order.total_cents, itemId, Date.now());
+}
+
+/** Links an order that has no product details to a gift. */
 api.post("/orders/:id/link", async (c) => {
   const order = await owned<OrderRow>(c, "orders", c.req.param("id"));
   const { itemId } = await body(c, z.object({ itemId: z.string() }));
   await owned<ItemRow>(c, "items", itemId);
-  const userId = c.get("user").id;
-  const lines = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM order_lines WHERE order_id = ?").bind(order.id).first<{ n: number }>();
-  if (lines && lines.n > 0) throw new HttpError(409, "This order already lists its products; link one of those instead.");
-  await c.env.DB.prepare(
-    `INSERT INTO order_lines (id, user_id, order_id, description, quantity, unit_price_cents, item_id, match_state,
-       match_source, created_at)
-     VALUES (?, ?, ?, ?, 1, ?, ?, 'matched', 'user', ?)`,
-  )
-    .bind(newId("lin"), userId, order.id, `${order.vendor} order${order.order_number ? ` ${order.order_number}` : ""}`, order.total_cents, itemId, Date.now())
-    .run();
+  await (await wholeOrderLine(c, order, itemId)).run();
   return ok(c);
+});
+
+/** Turns an order that has no product details into a new gift on the list. */
+api.post("/orders/:id/new-item", async (c) => {
+  const order = await owned<OrderRow>(c, "orders", c.req.param("id"));
+  const input = await body(c, NewItemInput);
+  await ensureRecipient(c, input.recipientId);
+  const id = newId("itm");
+  const now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO items (id, user_id, recipient_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(id, c.get("user").id, input.recipientId ?? null, input.name ?? wholeOrderName(order).slice(0, 200), now, now),
+    await wholeOrderLine(c, order, id),
+  ]);
+  return c.json({ id });
 });
 
 api.delete("/orders/:id", async (c) => {
