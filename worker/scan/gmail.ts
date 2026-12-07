@@ -78,7 +78,10 @@ export function explainGmailError(status: number, body: string): string {
 export class GmailClient implements MailSource {
   constructor(
     private accessToken: string,
-    private fetchFn: typeof fetch = fetch,
+    // Wrapped, not `= fetch`: calling the global through `this.fetchFn(...)`
+    // hands it this object as `this`, which Workers rejects as an illegal
+    // invocation (Node doesn't, so tests on Node alone won't notice).
+    private fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   private async get<T>(path: string): Promise<T> {
