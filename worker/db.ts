@@ -57,6 +57,8 @@ export interface OrderRow {
   email_subject: string | null;
   note: string | null;
   last_event_at: number | null;
+  /** When the status was last set by hand; older emails don't override it. */
+  status_set_at: number | null;
   created_at: number;
   updated_at: number;
 }

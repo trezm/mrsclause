@@ -72,9 +72,24 @@ function ReviewCard({ entry }: { entry: ReviewEntry }) {
     );
   const notAGift = () =>
     act(() => (line ? api.post(`/lines/${line.id}/ignore`) : api.patch(`/orders/${order.id}`, { ignored: true })));
+  const addAsNewGift = () =>
+    act(
+      () =>
+        api.post(line ? `/lines/${line.id}/new-item` : `/orders/${order.id}/new-item`, {
+          name: name.trim() || undefined,
+          recipientId: recipientId || null,
+        }),
+      "Added to the list",
+    );
 
   // Gifts without a purchase first: they're the likely match.
   const options = [...data.items].sort((a, b) => Number(a.status !== "idea") - Number(b.status !== "idea"));
+
+  const newGiftButton = (
+    <button className="btn btn-small" onClick={() => setCreating(true)}>
+      <Icon name="plus" size={14} /> New gift
+    </button>
+  );
 
   return (
     <li className="review">
@@ -86,29 +101,23 @@ function ReviewCard({ entry }: { entry: ReviewEntry }) {
         </div>
       )}
 
-      {suggested ? (
-        <div className="suggestion">
-          <span>
-            <Icon name="sparkle" size={14} /> Looks like <strong>{suggested.name}</strong>
-            {suggestedPerson ? <> for {suggestedPerson.name}</> : null}
-          </span>
-          <div className="row-actions">
-            <button className="btn btn-small btn-primary" onClick={() => void link(suggested.id)}>Yes, link it</button>
-            <button className="btn btn-small" onClick={() => void act(() => api.post(`/lines/${line!.id}/unlink`))}>No</button>
-          </div>
-        </div>
-      ) : creating && line ? (
+      {creating ? (
         <form
           className="new-gift-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void act(
-              () => api.post(`/lines/${line.id}/new-item`, { name: name.trim() || undefined, recipientId: recipientId || null }),
-              "Added to the list",
-            );
+            void addAsNewGift();
           }}
         >
-          <input value={name} onChange={(e) => setName(e.target.value)} aria-label="Gift name" />
+          {/* An order without product details has nothing to name the gift after, so ask. */}
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            aria-label="Gift name"
+            placeholder={line ? undefined : "What did you buy?"}
+            required={!line}
+            autoFocus={!line}
+          />
           <select value={recipientId} onChange={(e) => setRecipientId(e.target.value)} aria-label="Who is it for?">
             <option value="">Who's it for?</option>
             {data.recipients.map((r) => (
@@ -120,6 +129,18 @@ function ReviewCard({ entry }: { entry: ReviewEntry }) {
             <button className="btn btn-small" type="button" onClick={() => setCreating(false)}>Cancel</button>
           </div>
         </form>
+      ) : suggested ? (
+        <div className="suggestion">
+          <span>
+            <Icon name="sparkle" size={14} /> Looks like <strong>{suggested.name}</strong>
+            {suggestedPerson ? <> for {suggestedPerson.name}</> : null}
+          </span>
+          <div className="row-actions">
+            <button className="btn btn-small btn-primary" onClick={() => void link(suggested.id)}>Yes, link it</button>
+            <button className="btn btn-small" onClick={() => void act(() => api.post(`/lines/${line!.id}/unlink`))}>No</button>
+            {newGiftButton}
+          </div>
+        </div>
       ) : (
         <div className="row-actions">
           <select
@@ -138,11 +159,7 @@ function ReviewCard({ entry }: { entry: ReviewEntry }) {
               </option>
             ))}
           </select>
-          {line && (
-            <button className="btn btn-small" onClick={() => setCreating(true)}>
-              <Icon name="plus" size={14} /> New gift
-            </button>
-          )}
+          {newGiftButton}
           <button className="btn btn-small btn-quiet" onClick={() => void notAGift()} title="Hide this purchase">
             Not a gift
           </button>

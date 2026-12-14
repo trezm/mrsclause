@@ -1,9 +1,10 @@
 import { useState } from "react";
 import type { Order } from "../../shared/types";
 import { api } from "../api";
-import { formatMoney, friendlyDay, friendlyDayInline, ORDER_STATUS_LABEL, SHIPMENT_STATUS_LABEL } from "../format";
+import { formatMoney, friendlyDay, friendlyDayInline, ORDER_STATUS_LABEL } from "../format";
 import { useApp, useLookups } from "../state";
 import { ReviewQueue, reviewEntries } from "./Review";
+import { canSetOrderStatus, OrderStatusMenu, ShipmentStatusMenu } from "./StatusMenu";
 import { Empty, Icon } from "./ui";
 
 export function OrdersView() {
@@ -86,7 +87,11 @@ function OrderCard({ order }: { order: Order }) {
         </div>
         <div className="order-right">
           <span className="order-total">{formatMoney(order.totalCents)}</span>
-          <span className={`order-status status-${order.status}`}>{ORDER_STATUS_LABEL[order.status]}</span>
+          {canSetOrderStatus(order) ? (
+            <OrderStatusMenu order={order} />
+          ) : (
+            <span className={`order-status status-${order.status}`}>{ORDER_STATUS_LABEL[order.status]}</span>
+          )}
         </div>
       </div>
 
@@ -149,7 +154,7 @@ function OrderCard({ order }: { order: Order }) {
                 {s.carrier ?? "Tracking"} {s.trackingNumber}
                 <Icon name="external" size={12} />
               </a>
-              <span className={`ship-status ship-${s.status}`}>{SHIPMENT_STATUS_LABEL[s.status]}</span>
+              <ShipmentStatusMenu shipment={s} />
               <span className="muted small">
                 {s.status === "delivered"
                   ? s.deliveredAt && friendlyDay(s.deliveredAt, data.today)

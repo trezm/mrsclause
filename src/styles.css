@@ -1061,6 +1061,21 @@ textarea {
   color: var(--sky);
 }
 
+/* A status shown as a menu, so it can be changed by hand. */
+.status-menu {
+  display: inline-block;
+  width: auto;
+  min-height: 0;
+  padding: 2px 6px;
+  border-color: var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.status-menu:hover {
+  border-color: var(--line-strong);
+}
+
 /* ---- Review queue ----------------------------------------------------- */
 
 .review-list {
