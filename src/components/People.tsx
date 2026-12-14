@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import type { Item, Recipient } from "../../shared/types";
 import { api } from "../api";
 import { formatMoney, friendlyDayInline } from "../format";
@@ -28,6 +28,9 @@ export function People() {
 
 function PersonCard({ person, items }: { person: Recipient | null; items: Item[] }) {
   const { openPerson } = useApp();
+  // Cards start collapsed: just the name and how many gifts are bought.
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
   const budget = person?.budgetCents ?? null;
   const spent = person ? person.spentCents : items.reduce((s, i) => s + i.spentCents, 0);
   const ratio = budget ? spent / budget : 0;
@@ -35,37 +38,56 @@ function PersonCard({ person, items }: { person: Recipient | null; items: Item[]
   const bought = items.filter((i) => i.status !== "idea" && i.status !== "cancelled").length;
 
   return (
-    <article className="card person">
-      <header className="person-head">
+    <article className={`card person${open ? " person-open" : ""}`}>
+      <button
+        className="person-head"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls={open ? bodyId : undefined}
+      >
         {person ? (
-          <button className="person-name" onClick={() => openPerson(person.id)} title="Edit person">
+          <span className="person-name">
             <span className="avatar-sm" aria-hidden="true">{person.name[0]?.toUpperCase()}</span>
             {person.name}
-          </button>
+          </span>
         ) : (
           <span className="person-name person-name-static">
             <span className="avatar-sm avatar-none" aria-hidden="true">?</span>
             Not assigned yet
           </span>
         )}
-        <span className="person-count">{items.length ? `${bought}/${items.length} bought` : ""}</span>
-      </header>
-      <div className="person-spend">
-        <span className={over ? "over" : undefined}>{formatMoney(spent)}</span>
-        {budget !== null && <span className="muted"> of {formatMoney(budget, true)}</span>}
-        {over && <span className="over-tag">{formatMoney(spent - budget!)} over</span>}
-      </div>
-      {budget !== null && (
-        <div className={`meter${over ? " meter-over" : ""}`} aria-hidden="true">
-          <span style={{ width: `${Math.min(100, Math.round(ratio * 100))}%` }} />
+        <span className="person-count" title={items.length ? `${bought} of ${items.length} bought` : undefined}>
+          {items.length ? `${bought}/${items.length}` : "No gifts yet"}
+        </span>
+        <Icon name="chevron" size={16} className="person-chevron" />
+      </button>
+      {open && (
+        <div className="person-body" id={bodyId}>
+          <div className="person-meta">
+            <div className="person-spend">
+              <span className={over ? "over" : undefined}>{formatMoney(spent)}</span>
+              {budget !== null && <span className="muted"> of {formatMoney(budget, true)}</span>}
+              {over && <span className="over-tag">{formatMoney(spent - budget!)} over</span>}
+            </div>
+            {person && (
+              <button className="link-btn" onClick={() => openPerson(person.id)} aria-label={`Edit ${person.name}`}>
+                Edit
+              </button>
+            )}
+          </div>
+          {budget !== null && (
+            <div className={`meter${over ? " meter-over" : ""}`} aria-hidden="true">
+              <span style={{ width: `${Math.min(100, Math.round(ratio * 100))}%` }} />
+            </div>
+          )}
+          <ul className="gift-rows">
+            {items.map((item) => (
+              <GiftRow key={item.id} item={item} />
+            ))}
+          </ul>
+          <AddGift recipientId={person?.id ?? null} />
         </div>
       )}
-      <ul className="gift-rows">
-        {items.map((item) => (
-          <GiftRow key={item.id} item={item} />
-        ))}
-      </ul>
-      <AddGift recipientId={person?.id ?? null} />
     </article>
   );
 }
