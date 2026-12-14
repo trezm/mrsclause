@@ -670,42 +670,68 @@ textarea {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 14px;
+  /* An open card shouldn't stretch the closed ones next to it. */
+  align-items: start;
 }
 
 .person {
-  padding: 14px 14px 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .person-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  cursor: pointer;
+  text-align: left;
 }
 
 .person-name {
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 0;
-  background: none;
-  padding: 0;
+  min-width: 0;
+  margin-right: auto;
   font-weight: 650;
   font-size: 16px;
-  cursor: pointer;
-  text-align: left;
+  overflow-wrap: anywhere;
 }
 
-.person-name:hover {
+.person-head:hover .person-name {
   color: var(--pine);
 }
 
-.person-name-static {
-  cursor: default;
+.person-name-static,
+.person-head:hover .person-name-static {
   color: var(--muted);
+}
+
+.person-chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+.person-open .person-chevron {
+  transform: rotate(180deg);
+}
+
+.person-body {
+  padding: 0 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.person-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .avatar-sm {
@@ -727,11 +753,14 @@ textarea {
 }
 
 .person-count {
+  flex: none;
   font-size: 13px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .person-spend {
+  flex: 1;
   font-variant-numeric: tabular-nums;
   font-weight: 650;
   display: flex;
